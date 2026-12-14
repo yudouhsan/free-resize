@@ -2,22 +2,21 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
-APP_DIR="${SCRIPT_DIR}"
 APP_NAME="FreeResize"
 BUNDLE_ID="local.appdev.freeresize"
 
-RESOURCES_SRC="${APP_DIR}/Resources"
+RESOURCES_SRC="${SCRIPT_DIR}/Resources"
 ICNS_PATH="${RESOURCES_SRC}/AppIcon.icns"
 if [[ ! -f "$ICNS_PATH" ]]; then
-  echo "🎨 FreeResize アイコンを生成します..."
+  echo "🎨 FreeResize アイコンを生成しています..."
   mkdir -p "$RESOURCES_SRC"
   TMP_DIR="$(mktemp -d)"
+  trap 'rm -rf "$TMP_DIR"' EXIT
   ICONSET_DIR="${TMP_DIR}/AppIcon.iconset"
   mkdir -p "$ICONSET_DIR"
   BASE_PNG="${TMP_DIR}/base_1024.png"
 
-  swift "${APP_DIR}/scripts/generate_icon.swift" "$BASE_PNG"
+  swift "${SCRIPT_DIR}/scripts/generate_icon.swift" "$BASE_PNG"
 
   for size in 16 32 128 256 512; do
     sips -z "$size" "$size" "$BASE_PNG" --out "${ICONSET_DIR}/icon_${size}x${size}.png" >/dev/null
@@ -26,14 +25,23 @@ if [[ ! -f "$ICNS_PATH" ]]; then
   done
 
   iconutil -c icns "$ICONSET_DIR" -o "$ICNS_PATH"
-  rm -rf "$TMP_DIR"
 fi
 
-"${REPO_ROOT}/.agents/skills/macos-menubar-app/scripts/bundle_app.sh" "$APP_DIR" "$APP_NAME" "$BUNDLE_ID"
+echo "🔨 Release ビルドを実行しています..."
+(cd "$SCRIPT_DIR" && swift build -c release)
+BIN_PATH="$(cd "$SCRIPT_DIR" && swift build -c release --show-bin-path)"
+EXECUTABLE_SRC="${BIN_PATH}/${APP_NAME}"
 
-APP_BUNDLE="${APP_DIR}/build/${APP_NAME}.app"
+APP_BUNDLE="${SCRIPT_DIR}/build/${APP_NAME}.app"
+rm -rf "$APP_BUNDLE"
+mkdir -p "${APP_BUNDLE}/Contents/MacOS" "${APP_BUNDLE}/Contents/Resources"
+
+cp "$EXECUTABLE_SRC" "${APP_BUNDLE}/Contents/MacOS/${APP_NAME}"
+chmod +x "${APP_BUNDLE}/Contents/MacOS/${APP_NAME}"
+cp "${SCRIPT_DIR}/Info.plist" "${APP_BUNDLE}/Contents/Info.plist"
 cp "$ICNS_PATH" "${APP_BUNDLE}/Contents/Resources/AppIcon.icns"
+printf 'APPL????' > "${APP_BUNDLE}/Contents/PkgInfo"
 
-echo "🔏 アイコンを含めて Ad-hoc 再署名を付与します: $APP_BUNDLE"
-codesign --force --deep --sign - "$APP_BUNDLE"
+echo "🔏 Ad-hoc 署名を付与しています: $APP_BUNDLE"
+codesign --force --deep --sign - --identifier "$BUNDLE_ID" "$APP_BUNDLE"
 echo "✅ 完了: $APP_BUNDLE"
